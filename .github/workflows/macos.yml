@@ -26,19 +26,34 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  windows:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/windows.yml
+
   release:
     if: github.ref_type == 'tag'
-    needs: build
-    runs-on: macos-15
+    needs: [build, windows]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: hold-to-dictate-macos
+          pattern: hold-to-dictate-*
           path: dist
+          merge-multiple: true
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --verify-tag --notes-file RELEASE_NOTES.md
+        run: |
+          set -euo pipefail
+          macos="Hold-to-Dictate-${GITHUB_REF_NAME}-macOS-universal.zip"
+          archives=("$macos" HoldToDictate-windows-x64.zip HoldToDictate-windows-arm64.zip)
+          assets=()
+          cd dist
+          for archive in "${archives[@]}"; do
+            sha256sum --check "$archive.sha256"
+            assets+=("$archive" "$archive.sha256")
+          done
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --notes-file ../RELEASE_NOTES.md

@@ -38,7 +38,7 @@
 | Platform | Default shortcut | How to start |
 | :--- | :--- | :--- |
 | **macOS 13+** · Apple Silicon / Intel | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd> | [Download for Mac](https://github.com/slpkbt/hold-to-dictate/releases) or [build from source](#macos) |
-| **Windows 11** / [supported Windows 10](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) · x64 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | [Build and set up Windows](#windows) |
+| **Windows 11** · x64 / ARM64; [supported Windows 10](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) · x64 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | [Download and set up Windows](#windows) |
 
 ### macOS
 
@@ -61,17 +61,18 @@ The preview uses sample text. No mic, network connection, or permissions are nee
 
 ### Windows
 
-1. For a local build, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), clone this repository and run in PowerShell:
-
-   ```powershell
-   .\scripts\build-windows.ps1 -Check
-   ```
-
-   The script writes the self-contained x64 ZIP and SHA-256 to `dist\windows\`. Extract the entire ZIP to a folder you intend to keep. The ZIP doesn't need a separate .NET installation; it is not code-signed. CI packages this port in [Windows Actions](https://github.com/slpkbt/hold-to-dictate/actions/workflows/windows.yml), not the macOS-only release ZIP.
+1. Download the Windows x64 or ARM64 ZIP from [Releases](https://github.com/slpkbt/hold-to-dictate/releases) and extract the entire archive into a permanent folder. The unsigned package includes .NET.
 2. Run **HoldToDictate.exe**. Open **Hold to Dictate** in the notification area (including **Show hidden icons**) and choose **Settings…**. Hold <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd>, speak, and release either the letter or a modifier to finish. <kbd>Esc</kbd> cancels. Windows defaults to copy-only; press <kbd>Ctrl</kbd> <kbd>V</kbd> to paste, or turn on auto-paste in Settings.
 3. If needed, [allow desktop apps to access the microphone](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows). For the local engine, choose an installed speech recognizer in Settings. **A display language alone may not include a desktop speech recognizer.**
 
-Try **Preview overlay** in the tray menu without the mic. If the hotkey is reserved, choose another one in Settings. If an elevated window rejects auto-paste, paste manually instead of running the dictation app as administrator.
+The recording overlay, preview, and settings open on the monitor under your mouse pointer. Try **Preview overlay** in the tray menu without the mic. If the hotkey is reserved, choose another one in Settings. Use manual paste in elevated apps.
+
+<details>
+<summary><strong>Build on Windows</strong></summary>
+
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and run `.\scripts\build-windows.ps1 -Check` from the cloned repository. The script builds for the current architecture and writes the ZIP and SHA-256 file to `dist\windows\`.
+
+</details>
 
 ## Speech engines
 
@@ -125,7 +126,7 @@ Hold-to-talk is limited to 60 seconds per take on Windows.
 
 ## Development
 
-On macOS, run `./scripts/check.sh` for local checks and `./scripts/release.sh` for the universal ZIP and SHA-256 in `dist/`. The version comes from `Resources/Info.plist`. The macOS workflow checks the archive and publishes a GitHub Release for a `v<version>` tag. See the [Windows port design and QA checklist](docs/windows-port.md).
+On macOS, run `./scripts/check.sh` for local checks and `./scripts/release.sh` for the universal ZIP and SHA-256 in `dist/`. The version comes from `Resources/Info.plist`. Pushing a matching `v<version>` tag builds and verifies all three archives before publishing a single GitHub Release. See the [Windows port design and QA checklist](docs/windows-port.md).
 
 Report bugs or suggest improvements in [GitHub Issues](https://github.com/slpkbt/hold-to-dictate/issues). Please include your OS version, recognition engine, and whether the problem is with recording, recognition, or pasting. Don’t attach audio, transcripts, or sign-in files unless you explicitly want to share that data; never attach credentials.
 

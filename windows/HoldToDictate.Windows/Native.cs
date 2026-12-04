@@ -19,6 +19,21 @@ internal static class Native
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, [In] Input[] data, int size);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint window, out WindowRect rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowRect { public int Left, Top, Right, Bottom; }
+
+    public static System.Drawing.Rectangle WindowBounds(nint window) =>
+        GetWindowRect(window, out var rect)
+            ? System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)
+            : throw new InvalidOperationException("Could not read window bounds.");
+
+    public static void MoveWindowWithoutActivation(nint window, int x, int y) =>
+        _ = SetWindowPos(window, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010); // NOSIZE | NOZORDER | NOACTIVATE
 
     public static bool Down(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
     public static bool AnyModifier => Down(0x11) || Down(0x10) || Down(0x12) || Down(0x5B) || Down(0x5C);
@@ -33,8 +48,9 @@ internal static class Native
             {
                 _ = GetWindowThreadProcessId(window, out uint pid);
                 var element = AutomationElement.FocusedElement;
-                if (element is null || element.Current.IsPassword || element.Current.ProcessId != (int)pid
-                    || pid == Environment.ProcessId)
+                if (element is null || element.Current.IsPassword || !element.Current.IsEnabled
+                    || !element.Current.HasKeyboardFocus || element.Current.ProcessId != (int)pid
+                    || pid == Environment.ProcessId || !IsEditable(element))
                     return null;
                 var id = element.GetRuntimeId();
                 return window == Foreground && id is { Length: > 0 } ? new(window, (int)pid, id) : null;
@@ -43,6 +59,16 @@ internal static class Native
             {
                 return null;
             }
+        }
+
+        private static bool IsEditable(AutomationElement element)
+        {
+            var control = element.Current.ControlType;
+            if (control != ControlType.Edit && control != ControlType.Document) return false;
+            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+                return !((ValuePattern)value).Current.IsReadOnly;
+            return element.TryGetCurrentPattern(TextPattern.Pattern, out var text)
+                && ((TextPattern)text).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is false;
         }
 
         public bool IsStillFocused()

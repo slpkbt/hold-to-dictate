@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using Forms = System.Windows.Forms;
 
 namespace HoldToDictate.WindowsApp;
 
@@ -20,6 +21,7 @@ internal sealed class Overlay : Window
     private readonly TextBlock label, caption;
     private readonly Rectangle[] wave = new Rectangle[24];
     private readonly double configuredWidth;
+    private Forms.Screen? screen;
 
     public Overlay(Settings settings)
     {
@@ -34,6 +36,7 @@ internal sealed class Overlay : Window
         ShowInTaskbar = false;
         Topmost = true;
         UseLayoutRounding = true;
+        SizeChanged += (_, _) => Position();
         var accent = Theme.Color(settings.Accent);
         var box = new StackPanel();
         label = new TextBlock { Foreground = accent, FontSize = 11, FontWeight = FontWeights.SemiBold };
@@ -69,19 +72,35 @@ internal sealed class Overlay : Window
     }
 
     public void Status(string status) => label.Text = status;
-    public void Render(string status, string text, int? level)
+    public void Render(string status, string text, int? level, Forms.Screen? target = null)
     {
         Status(status);
         caption.Text = text.Length <= 420 ? text : "…" + text[^419..];
         if (level is not null) SetLevel(level.Value);
         if (!IsVisible)
         {
-            var work = SystemParameters.WorkArea;
-            Width = Math.Min(configuredWidth, Math.Max(200, work.Width - 36));
-            Left = work.Left + (work.Width - Width) / 2;
-            Top = work.Top + Math.Max(8, work.Height - 155);
+            screen = target ?? Forms.Screen.FromPoint(Forms.Cursor.Position);
+            var handle = new WindowInteropHelper(this).EnsureHandle();
+            var work = screen.WorkingArea;
+            Native.MoveWindowWithoutActivation(handle, work.Left + work.Width / 2, work.Top + work.Height / 2);
+            Width = Math.Min(configuredWidth, Math.Max(1, work.Width / VisualTreeHelper.GetDpi(this).DpiScaleX - 36));
+            UpdateLayout();
+            Position();
             Show();
+            Position();
         }
+    }
+
+    private void Position()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (screen is null || handle == 0) return;
+        var work = screen.WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var width = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
+        var height = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
+        Native.MoveWindowWithoutActivation(handle, work.Left + Math.Max(0, (work.Width - width) / 2),
+            Math.Max(work.Top, work.Bottom - height - (int)(30 * dpi.DpiScaleY)));
     }
 
     public void SetLevel(int percent)
@@ -108,7 +127,19 @@ internal sealed class SettingsWindow : Window
     {
         Title = "Hold to Dictate · Settings";
         Width = 500; Height = 660; MinWidth = 405; MinHeight = 410;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var work = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            Native.MoveWindowWithoutActivation(handle, work.Left + work.Width / 2, work.Top + work.Height / 2);
+            var dpi = VisualTreeHelper.GetDpi(this);
+            Width = Math.Min(Width, work.Width / dpi.DpiScaleX);
+            Height = Math.Min(Height, work.Height / dpi.DpiScaleY);
+            Native.MoveWindowWithoutActivation(handle,
+                work.Left + Math.Max(0, (work.Width - (int)(Width * dpi.DpiScaleX)) / 2),
+                work.Top + Math.Max(0, (work.Height - (int)(Height * dpi.DpiScaleY)) / 2));
+        };
         Background = Theme.Page; Foreground = Theme.Text; UseLayoutRounding = true;
         var panel = new StackPanel { Margin = new Thickness(24) };
         Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = panel };

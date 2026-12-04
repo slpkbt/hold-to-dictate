@@ -38,7 +38,7 @@
 | Платформа | Сочетание по умолчанию | Как начать |
 | :--- | :--- | :--- |
 | **macOS 13+** · Apple Silicon / Intel | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd> | [Скачать для Mac](https://github.com/slpkbt/hold-to-dictate/releases) или [собрать](#macos) |
-| **Windows 11** / [поддерживаемые Windows 10](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) · x64 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | [Собрать и настроить для Windows](#windows) |
+| **Windows 11** · x64 / ARM64; [поддерживаемые Windows 10](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) · x64 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | [Скачать и настроить для Windows](#windows) |
 
 ### macOS
 
@@ -61,17 +61,18 @@
 
 ### Windows
 
-1. Для локальной сборки установите [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), клонируйте репозиторий и выполните в PowerShell:
-
-   ```powershell
-   .\scripts\build-windows.ps1 -Check
-   ```
-
-   Самодостаточный ZIP для x64 и SHA-256 появятся в `dist\windows\`. Распакуйте весь архив в постоянную папку. Отдельно устанавливать .NET для запуска из ZIP не нужно; архивная сборка не подписана. Windows-сборки публикуются как артефакты [Windows Actions](https://github.com/slpkbt/hold-to-dictate/actions/workflows/windows.yml), не в ZIP для macOS.
+1. Скачайте ZIP для Windows x64 или ARM64 в разделе [Releases](https://github.com/slpkbt/hold-to-dictate/releases) и целиком распакуйте его в постоянную папку. В неподписанную сборку уже включён .NET.
 2. Запустите **HoldToDictate.exe**. Найдите **Hold to Dictate** в области уведомлений (в том числе среди скрытых значков) и откройте **Settings…**. Зажмите <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd>, говорите и отпустите букву или любой модификатор для завершения. <kbd>Esc</kbd> отменяет запись. По умолчанию Windows только копирует текст. Для вставки нажмите <kbd>Ctrl</kbd> <kbd>V</kbd> или включите её автоматически в настройках.
 3. При необходимости [разрешите классическим приложениям доступ к микрофону](https://support.microsoft.com/ru-ru/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows). Для локального режима выберите установленный речевой движок в настройках. **Язык интерфейса Windows сам по себе не гарантирует наличие локального распознавания.**
 
-**Preview overlay** в трее показывает оверлей без микрофона. Если сочетание занято, поменяйте его в настройках. Если окно администратора не принимает автовставку, вставьте вручную, не повышая права Hold to Dictate.
+Оверлей записи, превью и окно настроек открываются на мониторе, где находится курсор мыши. **Preview overlay** в трее показывает оверлей без микрофона. Если сочетание занято, поменяйте его в настройках. В приложениях, запущенных от администратора, вставляйте вручную.
+
+<details>
+<summary><strong>Сборка на Windows</strong></summary>
+
+Установите [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) и выполните `.\scripts\build-windows.ps1 -Check` из клона репозитория. Скрипт соберёт архив для текущей архитектуры и сохранит ZIP и SHA-256 в `dist\windows\`.
+
+</details>
 
 ## Распознавание
 
@@ -125,7 +126,7 @@
 
 ## Разработка
 
-На macOS команда `./scripts/check.sh` запускает локальные проверки, а `./scripts/release.sh` кладёт универсальный ZIP и SHA-256 в `dist/`. Версия берётся из `Resources/Info.plist`. GitHub Actions проверяет архив и публикует GitHub Release при пуше тега `v<версия>`. См. [устройство порта и список проверок Windows](docs/windows-port.md).
+На macOS команда `./scripts/check.sh` запускает локальные проверки, а `./scripts/release.sh` сохраняет универсальный ZIP и SHA-256 в `dist/`. Версия берётся из `Resources/Info.plist`. При пуше тега `v<версия>` GitHub Actions собирает и проверяет все три архива, затем публикует их в одном релизе. См. [устройство порта и список проверок Windows](docs/windows-port.md).
 
 Предложения и баги можно оставить в [GitHub Issues](https://github.com/slpkbt/hold-to-dictate/issues). Укажите версию ОС, режим распознавания и этап, на котором возникла проблема: запись, распознавание или вставка. Не прикладывайте данные входа; аудио и расшифровки добавляйте только если готовы сделать их публичными.
 

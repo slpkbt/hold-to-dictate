@@ -15,7 +15,13 @@ internal static class Program
             try
             {
                 var overlay = new Overlay(new());
-                overlay.SetLevel(20);
+                foreach (var screen in Forms.Screen.AllScreens)
+                {
+                    overlay.Render("PREVIEW", "Hold to Dictate", 20, screen);
+                    var handle = new WindowInteropHelper(overlay).Handle;
+                    if (!screen.WorkingArea.Contains(Native.WindowBounds(handle))) return 1;
+                    overlay.Hide();
+                }
                 overlay.Close();
                 return Hotkey.Parse("Ctrl+Shift+K").Key == 'K' && Native.HasExpectedInputLayout ? 0 : 1;
             }
@@ -57,6 +63,7 @@ internal sealed class TrayController : IDisposable
     private bool registered;
     private bool disposed;
     private Overlay overlay;
+    private SettingsWindow? settingsWindow;
     private IRecognition? recognition;
     private nint originalForeground;
     private Task<Native.Target?>? originalTarget;
@@ -85,7 +92,6 @@ internal sealed class TrayController : IDisposable
             Interval = TimeSpan.FromMilliseconds(24)
         };
         timer.Tick += (_, _) => Poll();
-        timer.Start();
 
         menu.Items.Add(status);
         menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
@@ -109,7 +115,7 @@ internal sealed class TrayController : IDisposable
         if (message == 0x0312 && wParam == HotkeyId)
         {
             handled = true;
-            if (!listening && !finishing && shortcut.IsHeld(Native.Down)) Start();
+            if (settingsWindow is null && !listening && !finishing && shortcut.IsHeld(Native.Down)) Start();
         }
         return 0;
     }
@@ -141,6 +147,7 @@ internal sealed class TrayController : IDisposable
         focusUnchanged = originalForeground != 0;
         listening = true;
         listenUntil = DateTime.UtcNow.AddSeconds(60);
+        overlay.Hide();
         overlay.Render("LISTENING", "Speak now. Release to finish.", 0);
         if (settings.PlaySound) System.Media.SystemSounds.Asterisk.Play();
 
@@ -160,6 +167,7 @@ internal sealed class TrayController : IDisposable
         {
             recognition = settings.Engine == "codex" ? new CodexRecognition(Update, Level, Complete)
                 : new LocalRecognition(settings.Language, Update, Level, Complete);
+            timer.Start();
         }
         catch (Exception e)
         {
@@ -235,8 +243,9 @@ internal sealed class TrayController : IDisposable
     private void Preview()
     {
         if (listening || finishing) return;
-        int id = generation;
-        overlay.Render("PREVIEW", "A quiet overlay for whatever you’re saying.", 65);
+        int id = ++generation;
+        overlay.Hide();
+        overlay.Render("PREVIEW", "Hold the shortcut, speak naturally, and release to finish.", 65);
         var delay = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         delay.Tick += (_, _) => { delay.Stop(); if (!disposed && id == generation) overlay.Hide(); };
         delay.Start();
@@ -244,9 +253,15 @@ internal sealed class TrayController : IDisposable
 
     private void OpenSettings()
     {
+        if (settingsWindow is not null)
+        {
+            settingsWindow.Activate();
+            return;
+        }
         Cancel();
-        var dialog = new SettingsWindow(settings, ApplySettings);
-        dialog.ShowDialog();
+        settingsWindow = new SettingsWindow(settings, ApplySettings);
+        try { settingsWindow.ShowDialog(); }
+        finally { settingsWindow = null; }
     }
 
     private void ApplySettings(Settings next)
@@ -263,7 +278,7 @@ internal sealed class TrayController : IDisposable
                 RemoveHotkey();
                 InstallHotkey(Hotkey.Parse(next.Shortcut));
             }
-            if (previous.StartAtLogin != next.StartAtLogin) SettingsWindow.SetLogin(next.StartAtLogin);
+            if (next.StartAtLogin || previous.StartAtLogin) SettingsWindow.SetLogin(next.StartAtLogin);
             next.Save();
         }
         catch
@@ -293,6 +308,7 @@ internal sealed class TrayController : IDisposable
     {
         ++generation;
         listening = finishing = false;
+        timer.Stop();
         DisposeRecognition();
         originalTarget = null;
         overlay.Hide();

@@ -8,6 +8,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <StartupObject>HoldToDictate.WindowsApp.Program</StartupObject>
     <AssemblyName>HoldToDictate</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Windows must set the DPI context before WPF or the WinForms tray icon creates a window. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Speech" Version="10.0.14" />
