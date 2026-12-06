@@ -1,6 +1,8 @@
 using NAudio.Wave;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Speech.Recognition;
 using System.Text.Json;
@@ -31,7 +33,7 @@ internal sealed class LocalRecognition : IRecognition
         var wanted = string.IsNullOrWhiteSpace(language) ? CultureInfo.CurrentUICulture.Name : language;
         var recognizer = recognizers.FirstOrDefault(r => r.Culture.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase))
             ?? (string.IsNullOrWhiteSpace(language) ? recognizers.FirstOrDefault() : null)
-            ?? throw new InvalidOperationException("No desktop speech recognizer for this language. See Settings or choose Codex.");
+            ?? throw new InvalidOperationException("No desktop speech recognizer for this language. See Settings or choose Codex or Antigravity.");
         engine = new(recognizer);
         try
         {
@@ -266,4 +268,339 @@ internal sealed class CodexRecognition : IRecognition
 
     private ValueTask SendAsync<T>(T message, CancellationToken token) =>
         socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message).AsMemory(), WebSocketMessageType.Text, true, token);
+}
+
+internal sealed class AntigravityRecognition : IRecognition
+{
+    private static readonly Uri FetchConfigEndpoint = new("https://aicode.googleapis.com/v1alpha:fetchConfig");
+    private static readonly Uri BidiEndpoint = new(
+        "https://aicode.googleapis.com/google.gca.aicode.v1alpha.PredictionService/BidiGenerateContent");
+    private static readonly object ModelCacheLock = new();
+    private static string? CachedModel;
+    private static DateTimeOffset CachedModelUntil;
+
+    private readonly AntigravityAccount account;
+    private readonly HttpClient http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        EnableMultipleHttp2Connections = true
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
+    private readonly Channel<byte[]> audio = Channel.CreateBounded<byte[]>(
+        new BoundedChannelOptions(256) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+    private readonly Channel<byte[]> outbound = Channel.CreateBounded<byte[]>(
+        new BoundedChannelOptions(256) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+    private readonly CancellationTokenSource cancel = new();
+    private readonly AntigravityTranscript transcript = new();
+    private readonly WaveInEvent mic;
+    private int stopping, disposed;
+    private Task work = Task.CompletedTask;
+
+    public AntigravityRecognition(Action<string> update, Action<int> level, Action<string?, string?> completed)
+    {
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            account = AntigravityAccount.LoadFrom(Native.ReadGenericCredential, home, DateTimeOffset.UtcNow);
+        }
+        catch (InvalidOperationException)
+        {
+            http.Dispose();
+            cancel.Dispose();
+            throw;
+        }
+        catch
+        {
+            http.Dispose();
+            cancel.Dispose();
+            throw new InvalidOperationException("Sign in to Antigravity first, or choose another recognition engine in Settings.");
+        }
+
+        mic = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 40 };
+        mic.DataAvailable += (_, e) =>
+        {
+            if (Volatile.Read(ref disposed) != 0 || e.BytesRecorded <= 0) return;
+            var data = e.Buffer.AsSpan(0, e.BytesRecorded).ToArray();
+            if (!audio.Writer.TryWrite(data))
+            {
+                audio.Writer.TryComplete(new IOException("Audio queue was full."));
+                return;
+            }
+            int peak = 0;
+            for (int i = 0; i + 1 < data.Length; i += 2)
+                peak = Math.Max(peak, Math.Abs((int)(short)(data[i] | (data[i + 1] << 8))));
+            level(Math.Min(100, peak * 100 / 32768));
+        };
+        mic.RecordingStopped += (_, e) =>
+        {
+            if (Volatile.Read(ref stopping) == 0 && Volatile.Read(ref disposed) == 0)
+                audio.Writer.TryComplete(new IOException("The microphone stopped before key release."));
+            else audio.Writer.TryComplete(e.Exception);
+        };
+
+        try
+        {
+            mic.StartRecording();
+            work = RunAsync(update, completed);
+        }
+        catch
+        {
+            Dispose();
+            throw new InvalidOperationException("Could not open the default microphone. Check Windows microphone access.");
+        }
+    }
+
+    public void Finish()
+    {
+        if (Interlocked.Exchange(ref stopping, 1) == 0)
+        {
+            cancel.CancelAfter(TimeSpan.FromSeconds(9));
+            mic.StopRecording();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        cancel.Cancel();
+        audio.Writer.TryComplete();
+        outbound.Writer.TryComplete();
+        mic.Dispose();
+        _ = work.ContinueWith(_ =>
+        {
+            http.Dispose();
+            cancel.Dispose();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task RunAsync(Action<string> update, Action<string?, string?> completed)
+    {
+        string? result = null;
+        string? error = null;
+        try
+        {
+            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+            handshake.CancelAfter(TimeSpan.FromSeconds(12));
+
+            string model = await ResolveModelAsync(handshake.Token).ConfigureAwait(false);
+            await outbound.Writer.WriteAsync(AntigravityWire.EncodeSetup(model), handshake.Token).ConfigureAwait(false);
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, BidiEndpoint)
+            {
+                Version = HttpVersion.Version20,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+                Content = new GrpcStreamContent(outbound.Reader)
+            };
+            request.Headers.TryAddWithoutValidation("te", "trailers");
+            request.Headers.TryAddWithoutValidation("authorization", "Bearer " + account.AccessToken);
+            request.Headers.TryAddWithoutValidation("user-agent", "HoldToDictate/Windows");
+            if (account.QuotaProject is string project)
+                request.Headers.TryAddWithoutValidation("x-goog-user-project", project);
+            if (!string.IsNullOrWhiteSpace(account.Region))
+                request.Headers.TryAddWithoutValidation("x-goog-request-params", "location=" + Uri.EscapeDataString(account.Region));
+
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                    ? new UnauthorizedAccessException()
+                    : new IOException("Antigravity dictation rejected the connection.");
+            }
+            ThrowIfGrpcError(response.Headers);
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancel.Token).ConfigureAwait(false);
+            while (true)
+            {
+                var frame = await ReadGrpcFrameAsync(stream, handshake.Token).ConfigureAwait(false)
+                    ?? throw new IOException("Antigravity closed the stream before setup completed.");
+                var ev = AntigravityWire.DecodeServerMessage(frame);
+                ApplyEvent(ev, update);
+                if (ev.SetupComplete) break;
+            }
+
+            await outbound.Writer.WriteAsync(AntigravityWire.EncodeActivityStart(), cancel.Token).ConfigureAwait(false);
+            var send = SendAudioAsync();
+            var receive = ReceiveTranscriptAsync(stream, update);
+            var first = await Task.WhenAny(send, receive).ConfigureAwait(false);
+            if (first.IsFaulted || first.IsCanceled)
+            {
+                outbound.Writer.TryComplete();
+                cancel.Cancel();
+            }
+            await Task.WhenAll(send, receive).ConfigureAwait(false);
+            ThrowIfGrpcError(response.TrailingHeaders);
+            result = transcript.Text;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = "Antigravity session expired or unauthorized. Open Antigravity to refresh your sign-in.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            error = ex.Message;
+        }
+        catch
+        {
+            error = "Antigravity dictation could not finish. Check your connection and Antigravity sign-in, or choose another engine.";
+        }
+        if (Volatile.Read(ref disposed) == 0) completed(result, error);
+    }
+
+    private async Task<string> ResolveModelAsync(CancellationToken token)
+    {
+        lock (ModelCacheLock)
+        {
+            if (!string.IsNullOrWhiteSpace(CachedModel) && DateTimeOffset.UtcNow < CachedModelUntil)
+                return CachedModel;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, FetchConfigEndpoint);
+        request.Headers.TryAddWithoutValidation("authorization", "Bearer " + account.AccessToken);
+        request.Headers.TryAddWithoutValidation("user-agent", "HoldToDictate/Windows");
+        if (account.QuotaProject is string project)
+            request.Headers.TryAddWithoutValidation("x-goog-user-project", project);
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new UnauthorizedAccessException();
+        if (!response.IsSuccessStatusCode)
+            throw new IOException("Could not load Antigravity dictation configuration.");
+
+        await using var body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false);
+        string? model = null;
+        if (doc.RootElement.TryGetProperty("agySurfaceConfig", out var surface)
+            && surface.TryGetProperty("audioTranscriptionExperiences", out var experiences)
+            && experiences.TryGetProperty("experienceNames", out var names)
+            && names.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in names.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    model = item.GetString();
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrWhiteSpace(model))
+            throw new InvalidOperationException("No Antigravity dictation model is available for this account.");
+
+        lock (ModelCacheLock)
+        {
+            CachedModel = model;
+            CachedModelUntil = DateTimeOffset.UtcNow.AddMinutes(10);
+        }
+        return model;
+    }
+
+    private async Task SendAudioAsync()
+    {
+        await foreach (var chunk in audio.Reader.ReadAllAsync(cancel.Token).ConfigureAwait(false))
+            await outbound.Writer.WriteAsync(AntigravityWire.EncodeAudioChunk(chunk), cancel.Token).ConfigureAwait(false);
+        if (Volatile.Read(ref stopping) == 0) throw new IOException("Recording stopped early.");
+        await outbound.Writer.WriteAsync(AntigravityWire.EncodeAudioChunk(new byte[3200]), cancel.Token).ConfigureAwait(false);
+        await outbound.Writer.WriteAsync(AntigravityWire.EncodeActivityEnd(), cancel.Token).ConfigureAwait(false);
+        await outbound.Writer.WriteAsync(AntigravityWire.EncodeAudioStreamEnd(), cancel.Token).ConfigureAwait(false);
+        outbound.Writer.TryComplete();
+    }
+
+    private async Task ReceiveTranscriptAsync(Stream stream, Action<string> update)
+    {
+        while (true)
+        {
+            var frame = await ReadGrpcFrameAsync(stream, cancel.Token).ConfigureAwait(false);
+            if (frame is null)
+            {
+                if (Volatile.Read(ref stopping) == 0) throw new IOException("Session closed early.");
+                return;
+            }
+            ApplyEvent(AntigravityWire.DecodeServerMessage(frame), update);
+        }
+    }
+
+    private void ApplyEvent(AntigravityWire.ServerEvent ev, Action<string> update)
+    {
+        bool changed = false;
+        if (ev.CommittedText is string committed)
+        {
+            transcript.ApplyCommitted(committed);
+            changed = true;
+        }
+        if (ev.UndecidedText is string undecided)
+        {
+            transcript.ApplyUndecided(undecided);
+            changed = true;
+        }
+        if (changed) update(transcript.Text);
+    }
+
+    private static void ThrowIfGrpcError(HttpHeaders headers)
+    {
+        if (!headers.TryGetValues("grpc-status", out var values)) return;
+        var code = values.FirstOrDefault()?.Trim();
+        if (string.IsNullOrEmpty(code) || code == "0") return;
+        if (code is "16" or "7") throw new UnauthorizedAccessException();
+        throw new IOException("Antigravity gRPC error " + code);
+    }
+
+    private static async Task<byte[]?> ReadGrpcFrameAsync(Stream stream, CancellationToken token)
+    {
+        var header = new byte[5];
+        int read = await ReadExactOrEofAsync(stream, header, token).ConfigureAwait(false);
+        if (read == 0) return null;
+        if (read < 5) throw new InvalidDataException("Truncated gRPC frame header.");
+        if (header[0] != 0) throw new InvalidDataException("Compressed gRPC frames are not supported.");
+        int length = (header[1] << 24) | (header[2] << 16) | (header[3] << 8) | header[4];
+        if (length < 0 || length > 1_048_576) throw new InvalidDataException("gRPC frame exceeds limit.");
+        var payload = new byte[length];
+        if (length > 0 && await ReadExactOrEofAsync(stream, payload, token).ConfigureAwait(false) < length)
+            throw new InvalidDataException("Truncated gRPC frame payload.");
+        return payload;
+    }
+
+    private static async Task<int> ReadExactOrEofAsync(Stream stream, byte[] buffer, CancellationToken token)
+    {
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int n = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), token).ConfigureAwait(false);
+            if (n == 0) return total;
+            total += n;
+        }
+        return total;
+    }
+
+    private sealed class GrpcStreamContent : HttpContent
+    {
+        private readonly ChannelReader<byte[]> reader;
+
+        public GrpcStreamContent(ChannelReader<byte[]> reader)
+        {
+            this.reader = reader;
+            Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = -1;
+            return false;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
+        {
+            await foreach (var frame in reader.ReadAllAsync(token).ConfigureAwait(false))
+            {
+                await stream.WriteAsync(frame, token).ConfigureAwait(false);
+                await stream.FlushAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+    }
 }

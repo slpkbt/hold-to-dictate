@@ -79,14 +79,23 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and
 | Platform | Engine | Where the audio goes |
 | :--- | :--- | :--- |
 | macOS | **Codex** (default) | PCM audio streams to ChatGPT while you hold the shortcut. Partial text appears as the service returns segments. |
+| macOS | **Antigravity** | 16 kHz PCM audio streams to `aicode.googleapis.com` using your existing Antigravity sign-in (Keychain or token file) with automatic language detection. |
 | macOS | **On-device** | Apple Speech keeps audio on your Mac. The chosen language needs a local speech model. |
 | Windows | **On-device** (default) | Windows speech recognition processes audio locally using an installed matching speech recognizer. |
 | Windows | **Codex** (opt in) | The app streams audio to ChatGPT using an existing file-based Codex sign-in. |
+| Windows | **Antigravity** (opt in) | 16 kHz PCM audio streams to `aicode.googleapis.com` using an existing Antigravity sign-in with automatic language detection. |
 
 <details>
 <summary><strong>How Codex sign-in works</strong></summary>
 
 The app uses your existing Codex ChatGPT sign-in from `$CODEX_HOME/auth.json`, or `~/.codex/auth.json` on Mac / `%USERPROFILE%\.codex\auth.json` on Windows if `CODEX_HOME` is not set. It connects to ChatGPT directly using a private dictation protocol observed in Desktop 26.1111.21308, not a stable public API. Availability depends on your account and may change. The app never logs or separately saves sign-in credentials. Codex manages login and refresh; if your session expires, open Codex and sign back in. Keychain-backed sessions are not supported.
+
+</details>
+
+<details>
+<summary><strong>How Antigravity sign-in works</strong></summary>
+
+The app uses your existing local Antigravity sign-in from the OS credential store (`gemini:antigravity` in Windows Credential Manager, or service `gemini` / account `antigravity` in macOS Keychain), falling back to `~/.gemini/jetski-standalone-oauth-token`. It fetches the account's audio transcription model from `aicode.googleapis.com/v1alpha:fetchConfig` and streams 16 kHz PCM directly to `aicode.googleapis.com` over the bidirectional gRPC `BidiGenerateContent` protocol. This is a private protocol rather than a public API: availability depends on your account and may change. The app never logs or separately saves credentials. Antigravity manages sign-in and token refresh; if your session expires, open Antigravity to refresh it.
 
 </details>
 
@@ -99,8 +108,8 @@ Choose **Open Settings** from the waveform menu, edit the JSON, and then choose 
 | Option | What it controls |
 | :--- | :--- |
 | `shortcut` | For example, `cmd+shift+k` or `ctrl+opt+space`. Modifiers: `cmd`, `shift`, `opt`, `ctrl`. Keys: A–Z, 0–9, Space, F1–F12, using the physical layout. |
-| `engine` | `codex` or `onDevice`. |
-| `language` | Locale for local recognition. In Codex mode, the server detects the language. |
+| `engine` | `codex`, `antigravity`, or `onDevice`. |
+| `language` | Locale for local recognition. In Codex and Antigravity modes, the server detects the language. |
 | `pasteAutomatically` | Paste into the original field when safe. The final text is copied either way. |
 | `playSound`, `startSound` | Enable the recording-start cue, and select a system sound or an absolute file path. |
 | `appearance.textColor` | Text and waveform color as `#RRGGBB`. |
@@ -117,7 +126,7 @@ Right-click the tray icon → **Settings…**. Preferences are saved to `%LOCALA
 | Setting | What it controls |
 | :--- | :--- |
 | **Global shortcut** | Default `Ctrl+Shift+K`; supports Ctrl, Alt, Shift, Win and A–Z, 0–9, Space, F1–F11. Reserved or unavailable combinations are rejected. |
-| **Recognition engine**, **Windows Speech language** | On-device by default. Blank language uses the matching Windows UI language or the first installed desktop recognizer. Codex is opt-in. |
+| **Recognition engine**, **Windows Speech language** | On-device by default. Blank language uses the matching Windows UI language or the first installed desktop recognizer. Codex and Antigravity are opt-in. |
 | **Paste into the original field when safe** | Off by default. Requires the original window and focused control to still match; otherwise the text is copied only. |
 | **Overlay accent**, **Overlay width** | Hex color and width in device-independent units. |
 | **Play a sound**, **Launch at sign-in** | Both off by default. Sign-in startup points to the executable’s current path. |

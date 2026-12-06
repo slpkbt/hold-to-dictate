@@ -135,7 +135,8 @@ internal sealed class TrayController : IDisposable
     }
 
     private void RefreshStatus() => status.Text = registered
-        ? ((settings.Engine == "codex" ? "Codex" : "On-device") + " · " + settings.Shortcut.ToUpperInvariant())
+        ? ((settings.Engine switch { "codex" => "Codex", "antigravity" => "Antigravity", _ => "On-device" })
+            + " · " + settings.Shortcut.ToUpperInvariant())
         : "No shortcut registered";
 
     private void Start()
@@ -165,8 +166,12 @@ internal sealed class TrayController : IDisposable
 
         try
         {
-            recognition = settings.Engine == "codex" ? new CodexRecognition(Update, Level, Complete)
-                : new LocalRecognition(settings.Language, Update, Level, Complete);
+            recognition = settings.Engine switch
+            {
+                "codex" => new CodexRecognition(Update, Level, Complete),
+                "antigravity" => new AntigravityRecognition(Update, Level, Complete),
+                _ => new LocalRecognition(settings.Language, Update, Level, Complete)
+            };
             timer.Start();
         }
         catch (Exception e)

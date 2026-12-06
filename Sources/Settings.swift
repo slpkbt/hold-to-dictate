@@ -10,7 +10,7 @@ struct Settings: Decodable {
     let appearance: Appearance
     let engine: Engine
 
-    enum Engine: String, Decodable { case codex, onDevice }
+    enum Engine: String, Decodable { case codex, antigravity, onDevice }
 
     struct Appearance: Decodable {
         let textColor: String

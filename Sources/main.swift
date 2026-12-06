@@ -267,6 +267,8 @@ final class DictationApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch settings.engine {
             case .codex:
                 provider = try CodexTranscription(update: update, complete: complete)
+            case .antigravity:
+                provider = try AntigravityTranscription(update: update, complete: complete)
             case .onDevice:
                 provider = try DeviceTranscription(language: settings.language ?? Locale.current.identifier,
                                                    update: update, complete: complete)

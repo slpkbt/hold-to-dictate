@@ -147,8 +147,16 @@ internal sealed class SettingsWindow : Window
         panel.Children.Add(new TextBlock { Text = "Hold a shortcut. Speak. Let go.", Foreground = Theme.Muted,
             Margin = new Thickness(0, 4, 0, 11) });
         shortcut = new TextBox { Text = current.Shortcut };
-        engine = new ComboBox { ItemsSource = new[] { "On-device (Windows Speech)", "Codex (streams to ChatGPT)" },
-            SelectedIndex = current.Engine == "codex" ? 1 : 0 };
+        engine = new ComboBox
+        {
+            ItemsSource = new[]
+            {
+                "On-device (Windows Speech)",
+                "Codex (streams to ChatGPT)",
+                "Antigravity (streams to Google AI Code)"
+            },
+            SelectedIndex = current.Engine switch { "codex" => 1, "antigravity" => 2, _ => 0 }
+        };
         string[] languages;
         try { languages = LocalRecognition.Languages(); }
         catch { languages = []; }
@@ -182,11 +190,14 @@ internal sealed class SettingsWindow : Window
         note = new TextBlock { Foreground = Theme.Muted, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 12, 0, 8) };
         panel.Children.Add(note);
-        void Describe() => note.Text = engine.SelectedIndex == 1
-            ? "Codex uses your file-based ChatGPT sign-in and sends the microphone stream to chatgpt.com while dictating. The private protocol may change."
-            : languages.Length == 0
-                ? "No desktop speech recognizer found. Install Windows Speech for a supported language or opt in to Codex."
-                : "On-device recognition never sends your audio to the internet.";
+        void Describe() => note.Text = engine.SelectedIndex switch
+        {
+            1 => "Codex uses your file-based ChatGPT sign-in and sends the microphone stream to chatgpt.com while dictating. The private protocol may change.",
+            2 => "Antigravity uses your existing Antigravity sign-in and streams 16 kHz microphone audio to aicode.googleapis.com while dictating. The private protocol may change.",
+            _ => languages.Length == 0
+                ? "No desktop speech recognizer found. Install Windows Speech for a supported language or choose Codex or Antigravity."
+                : "On-device recognition never sends your audio to the internet."
+        };
         engine.SelectionChanged += (_, _) => { language.IsEnabled = engine.SelectedIndex == 0; Describe(); };
         language.IsEnabled = engine.SelectedIndex == 0;
         Describe();
@@ -212,7 +223,8 @@ internal sealed class SettingsWindow : Window
                     throw new FormatException("Overlay width must be a whole number.");
                 save(current with
                 {
-                    Shortcut = shortcut.Text.Trim(), Engine = engine.SelectedIndex == 1 ? "codex" : "onDevice",
+                    Shortcut = shortcut.Text.Trim(),
+                    Engine = engine.SelectedIndex switch { 1 => "codex", 2 => "antigravity", _ => "onDevice" },
                     Language = language.Text.Trim(), Accent = accent.Text.Trim(), OverlayWidth = parsedWidth,
                     PasteAutomatically = paste.IsChecked == true, PlaySound = sound.IsChecked == true,
                     StartAtLogin = login.IsChecked == true

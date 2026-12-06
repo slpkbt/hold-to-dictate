@@ -40,8 +40,12 @@ final class Microphone {
 
 final class PCMEncoder {
     private var converter: AVAudioConverter?
-    private let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000,
-                                       channels: 1, interleaved: true)!
+    private let output: AVAudioFormat
+
+    init(sampleRate: Double = 24_000) {
+        output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
+                               channels: 1, interleaved: true)!
+    }
 
     func encode(_ buffer: AVAudioPCMBuffer) -> Data? {
         if converter?.inputFormat != buffer.format {

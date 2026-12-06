@@ -35,7 +35,8 @@ internal sealed record Settings
     public void Validate()
     {
         _ = Hotkey.Parse(Shortcut);
-        if (Engine is not ("onDevice" or "codex")) throw new FormatException("Choose a supported recognition engine.");
+        if (Engine is not ("onDevice" or "codex" or "antigravity"))
+            throw new FormatException("Choose a supported recognition engine.");
         if (Language is null || Accent is null || Accent.Length != 7 || Accent[0] != '#'
             || !uint.TryParse(Accent.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
             throw new FormatException("Accent must be a color such as #7BDFFF.");

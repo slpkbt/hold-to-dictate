@@ -1,9 +1,9 @@
-# Hold to Dictate 0.2.0
+# Hold to Dictate 0.3.0
 
-Первый выпуск для Windows. Выберите ZIP для x64 или ARM64, распакуйте его целиком и запустите **HoldToDictate.exe**. Поддерживаются Windows 11 и актуальные выпуски Windows 10 на x64. Архив для macOS 13 и новее подходит для Apple Silicon и Intel.
+Добавлена полная поддержка движка **Antigravity** для Windows и macOS.
 
-- На Windows зажмите **Ctrl+Shift+K** и отпустите после диктовки. Готовый текст копируется в буфер. Автовставка включается в настройках.
-- Оверлей, превью и настройки открываются на мониторе под курсором, в том числе при разном масштабе экранов.
-- Доступны локальный Windows Speech и Codex через текущий вход в ChatGPT.
+- Выберите **Antigravity** в настройках Windows (**Settings… → Recognition engine**) или укажите `"engine": "antigravity"` в `settings.json` на macOS.
+- Приложение использует текущую локальную сессию Antigravity (Windows Credential Manager / macOS Keychain или файловое хранилище `~/.gemini/jetski-standalone-oauth-token`) и передаёт 16 кГц PCM-поток напрямую в `aicode.googleapis.com` по протоколу потокового распознавания Antigravity с автоматическим определением языка и показом промежуточного текста в реальном времени.
+- Сохранены все прежние режимы: локальное распознавание (Apple Speech / Windows Speech) и Codex.
 
-Инструкции по настройке — в README. Рядом с каждым ZIP опубликована контрольная сумма SHA-256.
+Архивы для macOS (Apple Silicon + Intel) и Windows (x64 и ARM64) с контрольными суммами SHA-256 приложены ниже. Подробности настройки — в README.

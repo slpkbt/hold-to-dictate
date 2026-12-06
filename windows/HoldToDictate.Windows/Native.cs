@@ -23,6 +23,41 @@ internal static class Native
     private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint window, out WindowRect rect);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CredRead(string target, uint type, uint flags, out nint credential);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern void CredFree(nint credential);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct GenericCredential
+    {
+        public uint Flags, Type;
+        public string TargetName, Comment;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+        public uint CredentialBlobSize;
+        public nint CredentialBlob;
+        public uint Persist, AttributeCount;
+        public nint Attributes;
+        public string TargetAlias, UserName;
+    }
+
+    public static byte[]? ReadGenericCredential(string target)
+    {
+        if (!CredRead(target, 1, 0, out nint pointer)) return null;
+        try
+        {
+            var cred = Marshal.PtrToStructure<GenericCredential>(pointer);
+            if (cred.CredentialBlob == 0 || cred.CredentialBlobSize == 0 || cred.CredentialBlobSize > 1_048_576)
+                return null;
+            var bytes = new byte[cred.CredentialBlobSize];
+            Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally
+        {
+            CredFree(pointer);
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowRect { public int Left, Top, Right, Bottom; }
